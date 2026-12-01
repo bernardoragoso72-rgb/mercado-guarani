@@ -1,5 +1,6 @@
 /* Mercado Guarani — estilos do site público. Cores, fontes e tamanhos vêm de variáveis definidas pelo painel. */
 :root {
+  color-scheme: only light;
   --primary: #123A91; --primary-dark: #09265F; --accent: #F39A35; --bg: #fff; --surface: #F4F6FA;
   --text: #16213A; --muted: #5B6680; --header-bg: #123A91; --header-text: #fff; --footer-bg: #09265F; --footer-text: #DCE4F5;
   --price: #123A91; --promo: #E2571C; --on-primary: #fff; --on-accent: #0E1A33;

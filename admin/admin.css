@@ -1,5 +1,6 @@
 /* Mercado Guarani — painel administrativo */
 :root {
+  color-scheme: only light;
   --blue: #123A91; --navy: #09265F; --orange: #F39A35; --orange-d: #D97F17; --bg: #F4F6FA; --card: #fff; --text: #17223B; --muted: #66718A;
   --line: #E3E8F1; --line2: #EEF1F7; --danger: #D63B3B; --ok: #1F9D55; --warn: #C77B11; --radius: 14px;
   --shadow: 0 1px 2px rgba(16, 30, 70, .05), 0 4px 14px rgba(16, 30, 70, .06);
