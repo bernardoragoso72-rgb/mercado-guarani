@@ -988,6 +988,199 @@
       grid2(fText(CB, 'Instagram', 'contact.instagram', { placeholder: '@mercadoguarani', max: 200 }), fText(CB, 'Facebook', 'contact.facebook', { placeholder: 'Link da página', max: 200 }))), { icon: 'phone' }));
   };
 
+  // ---------------- Importar planilha do sistema da loja ----------------
+  var IMPORT_FIELDS = [
+    ['name', 'Nome do produto', true, ['nome do produto', 'descricao do produto', 'nome', 'produto', 'descricao', 'mercadoria', 'item']],
+    ['price', 'Preço de venda', false, ['preco de venda', 'preco venda', 'pr venda', 'vlr venda', 'valor de venda', 'valor venda', 'preco varejo', 'preco unitario', 'preco', 'valor', 'venda']],
+    ['promo_price', 'Preço promocional', false, ['preco promocional', 'promocao', 'promocional', 'oferta', 'promo']],
+    ['category', 'Categoria / grupo', false, ['categoria', 'departamento', 'grupo', 'secao', 'familia', 'setor']],
+    ['subcategory', 'Subcategoria / subgrupo', false, ['subcategoria', 'subgrupo', 'sub grupo', 'sub-grupo', 'subsecao', 'subfamilia']],
+    ['brand', 'Marca', false, ['marca', 'fabricante']],
+    ['unit', 'Peso / volume / unidade', false, ['peso/volume', 'peso volume', 'peso', 'volume', 'conteudo', 'gramatura']],
+    ['stock', 'Estoque (quantidade)', false, ['estoque atual', 'estoque', 'saldo', 'quantidade', 'qtde', 'qtd']],
+    ['description', 'Descrição longa', false, ['descricao complementar', 'descricao longa', 'descricao detalhada', 'observacao', 'observacoes', 'detalhes']],
+  ];
+  var NOT_PRICE = /custo|compra|promo|oferta|margem|atacado|minimo/;
+  function guessColumns(headers) {
+    var used = {}, map = {};
+    // primeiro os nomes exatos, depois "contém"
+    [true, false].forEach(function (exact) {
+      IMPORT_FIELDS.forEach(function (f) {
+        if (map[f[0]] != null) return;
+        for (var w = 0; w < f[3].length && map[f[0]] == null; w++) {
+          for (var i = 0; i < headers.length; i++) {
+            var hn = norm(headers[i]).replace(/[^a-z0-9/ -]/g, ' ').replace(/\s+/g, ' ').trim();
+            if (used[i] || !hn) continue;
+            var hit = exact ? hn === f[3][w] : (f[3][w].length > 3 && hn.indexOf(f[3][w]) > -1);
+            if (!hit) continue;
+            if (f[0] === 'price' && NOT_PRICE.test(hn)) continue;
+            if (f[0] === 'category' && /sub/.test(hn)) continue;
+            if (f[0] === 'name' && /complement|longa|detalh|observ/.test(hn)) continue;
+            map[f[0]] = i; used[i] = 1; break;
+          }
+        }
+      });
+    });
+    return map;
+  }
+  function headerRowIndex(rows) {
+    for (var i = 0; i < Math.min(rows.length, 15); i++) {
+      var cells = rows[i].filter(function (c) { return c !== '' && c != null; });
+      var texts = cells.filter(function (c) { return typeof c === 'string' && !/^[\d.,R$\s-]+$/.test(c); });
+      if (cells.length >= 2 && texts.length >= cells.length * 0.7) return i;
+    }
+    return -1;
+  }
+  var SMALL_WORDS = { de: 1, da: 1, do: 1, das: 1, dos: 1, e: 1, com: 1, sem: 1, para: 1, em: 1, c: 1, s: 1, p: 1 };
+  function niceName(s) {
+    // "ARROZ TIO JOÃO 5KG" → "Arroz Tio João 5kg"
+    return String(s).toLowerCase().split(/(\s+)/).map(function (w, i) {
+      if (/^\s+$/.test(w) || !w) return w;
+      var u = /^(\d+(?:[.,]\d+)?)(kg|g|mg|ml|l|lt|un|cm|m|mm)$/.exec(w);
+      if (u) return u[1] + (u[2] === 'l' || u[2] === 'lt' ? 'L' : u[2]);
+      if (i > 0 && SMALL_WORDS[w.replace(/[\/.]$/, '')]) return w;
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    }).join('');
+  }
+  function mostlyUpper(list) {
+    var names = list.filter(function (x) { return /[a-zà-ú]/i.test(x); });
+    return names.length > 0 && names.filter(function (x) { return x === x.toUpperCase(); }).length >= names.length * 0.6;
+  }
+  function colLetter(i) { var s = ''; i++; while (i > 0) { var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
+
+  function importDialog() {
+    var data = null, map = {}, hr = -1, opts = { mode: 'both', publish: true, removeSamples: false, fixCase: false };
+    var samples = state.products.filter(function (p) { return p.is_sample; }).length;
+    var body = h('div', { class: 'stack imp' });
+    var m = modal({ title: 'Importar produtos de uma planilha', body: body, wide: true, sticky: true, focus: false });
+    stepFile();
+
+    function foot() { return h('div', { class: 'imp-foot' }, Array.prototype.slice.call(arguments)); }
+    function stepFile(msg) {
+      body.innerHTML = '';
+      var input = h('input', { type: 'file', accept: '.csv,.txt,.xlsx,.xls,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel', hidden: true });
+      var drop = h('label', { class: 'imp-drop' }, h('span', { html: ico('upload', 30) }), h('strong', { text: 'Escolher a planilha' }), h('small', { class: 'muted', text: 'Arquivo Excel (.xlsx) ou CSV' }), input);
+      body.appendChild(h('div', { class: 'note', html: ico('info', 18) + '<div><strong>Como fazer:</strong> no sistema que o mercado usa (o programa do caixa ou do estoque), procure a opção <em>Exportar produtos</em>, <em>Relatório de produtos</em> ou <em>Lista de preços</em> e salve em Excel ou CSV. Depois escolha o arquivo aqui. Nada muda no site antes de você conferir e confirmar.</div>' }));
+      if (msg) body.appendChild(h('div', { class: 'note warn', html: ico('circle-exclamation-point', 18) + '<div>' + esc(msg) + '</div>' }));
+      body.appendChild(drop);
+      ['dragover', 'dragenter'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+      drop.addEventListener('dragleave', function () { drop.classList.remove('over'); });
+      drop.addEventListener('drop', function (e) { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
+      input.addEventListener('change', function () { if (input.files[0]) load(input.files[0]); });
+      body.appendChild(foot(h('button', { type: 'button', class: 'btn', text: 'Cancelar', onclick: m.close })));
+    }
+    function load(file) {
+      body.innerHTML = '';
+      body.appendChild(h('p', { class: 'muted', text: 'Lendo ' + file.name + '…' }));
+      window.MGPlanilha.read(file).then(function (r) {
+        hr = headerRowIndex(r.rows);
+        var width = r.rows.reduce(function (n, row) { return Math.max(n, row.length); }, 0);
+        var headers = [];
+        for (var i = 0; i < width; i++) headers.push(hr >= 0 && r.rows[hr][i] !== '' && r.rows[hr][i] != null ? String(r.rows[hr][i]) : 'Coluna ' + colLetter(i));
+        data = { name: file.name, headers: headers, rows: r.rows.slice(hr + 1) };
+        map = guessColumns(hr >= 0 ? headers : []);
+        opts.fixCase = map.name != null && mostlyUpper(data.rows.slice(0, 200).map(function (row) { return String(row[map.name] == null ? '' : row[map.name]); }));
+        stepMap();
+      }).catch(function (e) { stepFile(e.message || 'Não consegui ler esse arquivo.'); });
+    }
+    function mappedRows() {
+      return data.rows.map(function (row, i) {
+        var o = { line: hr + 2 + i };
+        IMPORT_FIELDS.forEach(function (f) { if (map[f[0]] != null) o[f[0]] = row[map[f[0]]] == null ? '' : row[map[f[0]]]; });
+        if (opts.fixCase) ['name', 'brand', 'category', 'subcategory'].forEach(function (k) { if (typeof o[k] === 'string' && o[k] === o[k].toUpperCase()) o[k] = niceName(o[k]); });
+        return o;
+      }).filter(function (o) { return Object.keys(o).some(function (k) { return k !== 'line' && o[k] !== ''; }); });
+    }
+    function fields() { return IMPORT_FIELDS.filter(function (f) { return map[f[0]] != null; }).map(function (f) { return f[0]; }); }
+    function stepMap() {
+      body.innerHTML = '';
+      body.appendChild(h('p', { html: 'Arquivo <strong>' + esc(data.name) + '</strong> com <strong>' + data.rows.length + '</strong> linha(s). Confira qual coluna da planilha corresponde a cada informação (já tentei adivinhar):' }));
+      var preview = h('div', { class: 'imp-prev' });
+      var grid = h('div', { class: 'imp-map' }, IMPORT_FIELDS.map(function (f) {
+        var sel = h('select', { class: 'inp' }, [h('option', { value: '', text: f[2] ? '— escolha a coluna —' : '— não importar —' })].concat(data.headers.map(function (hd, i) {
+          var ex = data.rows.slice(0, 30).map(function (r) { return r[i]; }).filter(function (v) { return v !== '' && v != null; })[0];
+          return h('option', { value: String(i), text: hd + (ex != null ? '  (ex.: ' + String(ex).slice(0, 30) + ')' : '') });
+        })));
+        sel.value = map[f[0]] != null ? String(map[f[0]]) : '';
+        sel.addEventListener('change', function () { if (sel.value === '') delete map[f[0]]; else map[f[0]] = Number(sel.value); paintPreview(); });
+        return field(f[1] + (f[2] ? ' *' : ''), sel);
+      }));
+      body.appendChild(grid);
+      body.appendChild(h('h4', { class: 'imp-h', text: 'Prévia (primeiros produtos)' }));
+      body.appendChild(preview);
+      var radios = [['both', 'Atualizar os que já existem e adicionar os novos'], ['add', 'Só adicionar os novos (não mexer nos que já existem)'], ['update', 'Só atualizar os que já existem (preço, estoque…)']].map(function (o) {
+        var r = h('input', { type: 'radio', name: 'imp-mode', value: o[0], checked: opts.mode === o[0], onchange: function () { opts.mode = o[0]; } });
+        return h('label', { class: 'imp-opt' }, r, h('span', { text: o[1] }));
+      });
+      body.appendChild(h('h4', { class: 'imp-h', text: 'O que fazer' }));
+      body.appendChild(h('div', { class: 'stack tight' }, radios,
+        h('small', { class: 'muted', text: 'Um produto é considerado "o mesmo" quando o nome é igual (sem diferenciar maiúsculas e acentos).' }),
+        h('label', { class: 'imp-opt' }, h('input', { type: 'checkbox', class: 'cb', checked: opts.fixCase, onchange: function (e) { opts.fixCase = e.target.checked; paintPreview(); } }), h('span', { text: 'Trocar nomes TODOS EM MAIÚSCULAS por "Primeira Letra Maiúscula" (ex.: ARROZ 5KG → Arroz 5kg)' })),
+        h('label', { class: 'imp-opt' }, h('input', { type: 'checkbox', class: 'cb', checked: opts.publish, onchange: function (e) { opts.publish = e.target.checked; } }), h('span', { text: 'Mostrar os produtos novos no site imediatamente' })),
+        samples ? h('label', { class: 'imp-opt' }, h('input', { type: 'checkbox', class: 'cb', checked: opts.removeSamples, onchange: function (e) { opts.removeSamples = e.target.checked; } }), h('span', { text: 'Apagar os ' + samples + ' produtos de exemplo que vieram com o site' })) : null));
+      var check = h('button', { type: 'button', class: 'btn btn-primary', html: ico('check', 18) + 'Conferir antes de importar' });
+      check.addEventListener('click', function () {
+        if (map.name == null) return toast('Escolha a coluna com o nome do produto.', 'err');
+        send(true, check);
+      });
+      body.appendChild(foot(h('button', { type: 'button', class: 'btn', text: 'Outro arquivo', onclick: function () { stepFile(); } }), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn', text: 'Cancelar', onclick: m.close }), check));
+      function paintPreview() {
+        preview.innerHTML = '';
+        var f = IMPORT_FIELDS.filter(function (x) { return map[x[0]] != null; });
+        if (!f.length) { preview.appendChild(h('p', { class: 'muted', text: 'Escolha as colunas acima.' })); return; }
+        var t = h('table', { class: 'imp-tbl' }, h('thead', {}, h('tr', {}, f.map(function (x) { return h('th', { text: x[1] }); }))),
+          h('tbody', {}, mappedRows().slice(0, 6).map(function (r) { return h('tr', {}, f.map(function (x) { return h('td', { text: String(r[x[0]] == null ? '' : r[x[0]]).slice(0, 60) }); })); })));
+        preview.appendChild(t);
+      }
+      paintPreview();
+    }
+    function payload(dry) { return { rows: mappedRows(), fields: fields(), mode: opts.mode, publish: opts.publish, removeSamples: opts.removeSamples, dryRun: dry }; }
+    function send(dry, btn) {
+      busy(btn, true);
+      api('POST', '/api/admin/products/import', payload(dry)).then(function (r) {
+        if (dry) stepConfirm(r); else stepDone(r);
+      }).catch(fail).finally(function () { busy(btn, false); });
+    }
+    function summaryList(r, done) {
+      var li = function (icon, txt) { return h('li', { html: ico(icon, 17) + '<span>' + txt + '</span>' }); };
+      var v = done ? ['foram adicionados', 'foram atualizados', 'foram criadas'] : ['serão adicionados', 'serão atualizados', 'serão criadas'];
+      return h('ul', { class: 'imp-sum' },
+        li('plus', '<strong>' + r.added + '</strong> produto(s) novo(s) ' + v[0]),
+        li('refresh-cw', '<strong>' + r.updated + '</strong> produto(s) que já existiam ' + v[1]),
+        r.skipped ? li('eye-off', '<strong>' + r.skipped + '</strong> ignorado(s) pela opção escolhida') : null,
+        r.newCategories.length ? li('folder', '<strong>' + r.newCategories.length + '</strong> categoria(s) nova(s) ' + v[2] + ': ' + esc(r.newCategories.slice(0, 12).join(', ')) + (r.newCategories.length > 12 ? '…' : '')) : null,
+        opts.removeSamples ? li('trash', 'Os produtos de exemplo ' + (done ? 'foram apagados' : 'serão apagados')) : null,
+        r.errorCount ? li('circle-exclamation-point', '<strong>' + r.errorCount + '</strong> linha(s) com problema ' + (done ? 'ficaram de fora' : 'vão ficar de fora') + ' (veja abaixo)') : null);
+    }
+    function errorBox(r) {
+      if (!r.errorCount) return null;
+      return h('details', { class: 'imp-err' }, h('summary', { text: 'Ver linhas com problema' }),
+        h('ul', {}, r.errors.map(function (e) { return h('li', { text: 'Linha ' + e.line + (e.name ? ' (' + e.name + ')' : '') + ': ' + e.msg }); }),
+          r.errorCount > r.errors.length ? h('li', { text: '…e mais ' + (r.errorCount - r.errors.length) + '.' }) : null));
+    }
+    function stepConfirm(r) {
+      body.innerHTML = '';
+      body.appendChild(h('p', { text: 'Conferi a planilha. Se você confirmar:' }));
+      body.appendChild(summaryList(r, false));
+      append(body, errorBox(r));
+      if (!r.added && !r.updated) body.appendChild(h('div', { class: 'note warn', html: ico('info', 18) + '<div>Nenhum produto para importar. Volte e confira as colunas.</div>' }));
+      var go = h('button', { type: 'button', class: 'btn btn-primary', html: ico('upload', 18) + 'Importar agora', disabled: !r.added && !r.updated });
+      go.addEventListener('click', function () { send(false, go); });
+      body.appendChild(foot(h('button', { type: 'button', class: 'btn', html: ico('arrow-left', 18) + 'Voltar', onclick: stepMap }), h('span', { class: 'grow' }), go));
+    }
+    function stepDone(r) {
+      body.innerHTML = '';
+      body.appendChild(h('div', { class: 'note', html: ico('circle-check', 18) + '<div><strong>Pronto!</strong> Os produtos já estão no painel' + (opts.publish ? ' e no site' : ' (ocultos; publique quando quiser)') + '. As fotos você coloca depois, editando cada produto.</div>' }));
+      body.appendChild(summaryList(r, true));
+      append(body, errorBox(r));
+      body.appendChild(foot(h('span', { class: 'grow' }), h('button', { type: 'button', class: 'btn btn-primary', text: 'Fechar', onclick: m.close })));
+      Promise.all([loadProducts(), loadCats()]).then(function () {
+        if (PAGES.produtos.repaint && location.hash.indexOf('produtos') > -1) PAGES.produtos.repaint();
+        previewReload();
+      }).catch(fail);
+    }
+  }
+
   // ---------------- Produtos ----------------
   var prodUI = { q: '', cat: '', f: '', shown: 60, sel: {} };
   PAGES.produtos = function () {
@@ -995,7 +1188,8 @@
     var qs = new URLSearchParams((location.hash.split('?')[1] || ''));
     if (qs.get('f')) prodUI.f = { destaque: 'featured', ocultos: 'hidden', semfoto: 'nophoto' }[qs.get('f')] || '';
     var addBtn = h('button', { type: 'button', class: 'btn btn-primary', html: ico('plus', 18) + 'Novo produto', onclick: function () { productForm(null); } });
-    c.appendChild(pageHead('Produtos', 'Cadastre, edite, duplique, oculte e exclua produtos. Alterações em produtos vão para o site na hora.', [addBtn]));
+    var impBtn = h('button', { type: 'button', class: 'btn', html: ico('upload', 18) + 'Importar planilha', onclick: importDialog });
+    c.appendChild(pageHead('Produtos', 'Cadastre, edite, duplique, oculte e exclua produtos. Alterações em produtos vão para o site na hora.', [impBtn, addBtn]));
     var search = h('input', { class: 'inp', type: 'search', placeholder: 'Buscar por nome, marca ou categoria…', value: prodUI.q });
     var catSel = h('select', { class: 'inp' });
     var fSel = h('select', { class: 'inp' }, [['', 'Todos'], ['published', 'Publicados'], ['hidden', 'Ocultos'], ['sale', 'Em oferta'], ['featured', 'Em destaque'], ['unavailable', 'Indisponíveis'], ['nophoto', 'Sem foto'], ['sample', 'Exemplos']].map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
